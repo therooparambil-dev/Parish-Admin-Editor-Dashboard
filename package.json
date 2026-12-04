@@ -1,11 +1,15 @@
 {
   "name": "st-judes-parish-directory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "St. Jude's Parish member directory",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "express": "^4.21.2",
     "googleapis": "^144.0.0",
