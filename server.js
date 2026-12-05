@@ -10,7 +10,7 @@ app.use(express.json({ limit: '8mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 10000;
-const HEADERS = ['ID','Name','Family','House','Phone','Address','PhotoURL','Status','CreatedAt'];
+const HEADERS = ['ID','Name','Family','House','Phone','Address','PhotoURL','Status','CreatedAt','Unit','Class'];
 const sessions = new Map();
 
 function googleClients() {
@@ -29,11 +29,11 @@ function googleClients() {
 async function getRows() {
   const {sheets} = googleClients();
   const spreadsheetId = process.env.GOOGLE_SHEET_ID;
-  const response = await sheets.spreadsheets.values.get({spreadsheetId,range:'Members!A:I'});
+  const response = await sheets.spreadsheets.values.get({spreadsheetId,range:'Members!A:K'});
   const values = response.data.values || [];
   if (!values.length) {
     await sheets.spreadsheets.values.update({
-      spreadsheetId, range:'Members!A1:I1', valueInputOption:'RAW',
+      spreadsheetId, range:'Members!A1:K1', valueInputOption:'RAW',
       requestBody:{values:[HEADERS]}
     });
     return [];
@@ -41,7 +41,7 @@ async function getRows() {
   return values.slice(1).map((r,i)=>({
     row:i+2,id:String(r[0]||''),name:String(r[1]||''),family:String(r[2]||''),
     house:String(r[3]||''),phone:String(r[4]||''),address:String(r[5]||''),
-    photoUrl:String(r[6]||''),status:String(r[7]||'Active'),createdAt:String(r[8]||'')
+    photoUrl:String(r[6]||''),status:String(r[7]||'Active'),createdAt:String(r[8]||''),unit:String(r[9]||''),studentClass:String(r[10]||'')
   }));
 }
 function requireAdmin(token) {
@@ -52,7 +52,7 @@ async function api(fn,args) {
     const q = String(args[0]||'').trim().toLowerCase();
     return (await getRows()).filter(x=>x.status.toLowerCase()==='active' &&
       (!q || [x.name,x.family,x.house].some(v=>v.toLowerCase().includes(q))))
-      .map(x=>({id:x.id,name:x.name,family:x.family,house:x.house,photoUrl:x.photoUrl}));
+      .map(x=>({id:x.id,name:x.name,family:x.family,house:x.house,photoUrl:x.photoUrl,unit:x.unit,studentClass:x.studentClass}));
   }
   if (fn === 'loginAdmin') {
     if (!process.env.ADMIN_PASSWORD) throw new Error('Set ADMIN_PASSWORD in Render Environment first.');
@@ -77,11 +77,11 @@ async function api(fn,args) {
     const old=all.find(x=>x.id===id);
     const values=[id,String(m.name||'').trim(),String(m.family||'').trim(),String(m.house||'').trim(),
       String(m.phone||'').trim(),String(m.address||'').trim(),String(m.photoUrl||'').trim(),
-      m.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString()];
+      m.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString(),String(m.unit||'').trim(),String(m.studentClass||'').trim()];
     if(old) await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,
-      range:'Members!A'+old.row+':I'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
+      range:'Members!A'+old.row+':K'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
     else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,
-      range:'Members!A:I',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
+      range:'Members!A:K',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
     return {ok:true,id};
   }
   if (fn === 'deleteMember') {
