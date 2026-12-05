@@ -9,7 +9,7 @@ app.use(express.static(path.join(__dirname,'public')));
 const PORT=process.env.PORT||10000;
 const TAB='Families';
 const UNITS_TAB='FamilyUnits';
-const HEADERS=['FamilyID','FamilyName','HeadName','FamilyUnit','House','FamilyPhotoURL','MembersJSON','Status','CreatedAt'];
+const HEADERS=['FamilyID','FamilyName','HeadName','FamilyUnit','House','FamilyPhotoURL','MembersJSON','Status','CreatedAt','FamilyAddress'];
 const sessions=new Map();
 function clients(){
  if(!process.env.GOOGLE_SERVICE_ACCOUNT_JSON||!process.env.GOOGLE_SHEET_ID||!process.env.GOOGLE_DRIVE_FOLDER_ID)throw Error('Google connection is not configured. Check Render Environment variables.');
@@ -22,8 +22,8 @@ async function ensureTab(sheets){
  const meta=await sheets.spreadsheets.get({spreadsheetId:id});
  let tab=meta.data.sheets.find(x=>x.properties.title===TAB)?.properties;
  if(!tab){const r=await sheets.spreadsheets.batchUpdate({spreadsheetId:id,requestBody:{requests:[{addSheet:{properties:{title:TAB}}}]}});tab=r.data.replies[0].addSheet.properties;}
- const v=await sheets.spreadsheets.values.get({spreadsheetId:id,range:TAB+'!A1:I1'});
- if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:I1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
+ const v=await sheets.spreadsheets.values.get({spreadsheetId:id,range:TAB+'!A1:J1'});
+ if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:J1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
  return tab;
 }
 async function ensureUnitsTab(sheets){
@@ -34,12 +34,12 @@ async function ensureUnitsTab(sheets){
 async function familyUnits(){const {sheets}=clients();await ensureUnitsTab(sheets);const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:UNITS_TAB+'!A2:A'});return (r.data.values||[]).map(x=>String(x[0]||'').trim()).filter(Boolean);}
 async function rows(){
  const {sheets}=clients();await ensureTab(sheets);
- const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I'});
+ const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:J'});
  return (r.data.values||[]).slice(1).map((v,i)=>{let members=[];try{members=JSON.parse(v[6]||'[]')}catch{}
- return {row:i+2,id:String(v[0]||''),familyName:String(v[1]||''),headName:String(v[2]||''),familyUnit:String(v[3]||''),house:String(v[4]||''),familyPhotoUrl:String(v[5]||''),members:Array.isArray(members)?members:[],status:String(v[7]||'Active'),createdAt:String(v[8]||'')};});
+ return {row:i+2,id:String(v[0]||''),familyName:String(v[1]||''),headName:String(v[2]||''),familyUnit:String(v[3]||''),house:String(v[4]||''),familyPhotoUrl:String(v[5]||''),members:Array.isArray(members)?members:[],status:String(v[7]||'Active'),createdAt:String(v[8]||''),familyAddress:String(v[9]||'').trim()||(Array.isArray(members)?String(members.find(m=>m.address)?.address||'').trim():'')};});
 }
 function admin(t){if(!t||!sessions.has(t)||sessions.get(t)<Date.now())throw Error('Admin session expired. Please log in again.')}
-function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,phone:m.phone||'',dateOfBirth:m.dateOfBirth||'',studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
+function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,familyAddress:f.familyAddress||'',members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,phone:m.phone||'',dateOfBirth:m.dateOfBirth||'',studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
 
 async function deleteDrivePhoto(photoUrl){
  const url=String(photoUrl||'');
@@ -68,9 +68,9 @@ async function api(fn,a){
   const {sheets}=clients(),all=await rows();const id=String(f.id||'').trim()||crypto.randomUUID();const old=all.find(x=>x.id===id);
   const used=new Set(all.flatMap(x=>x.members.map(m=>String(m.serialNo||''))));
   let next=all.flatMap(x=>x.members.map(m=>Number(m.serialNo)||0)).reduce((n,v)=>Math.max(n,v),10000)+1;
-  const members=(Array.isArray(f.members)?f.members:[]).map(m=>{let serial=String(m.serialNo||'').trim();if(!serial||!old?.members.some(x=>String(x.serialNo)===serial)){while(used.has(String(next)))next++;serial=String(next++);}if(used.has(serial)&&!old?.members.some(x=>String(x.serialNo)===serial))throw Error('Duplicate member serial number: '+serial);used.add(serial);return {serialNo:serial,name:String(m.name||'').trim(),nickname:String(m.nickname||'').trim(),work:String(m.work||'').trim(),dateOfBirth:String(m.dateOfBirth||'').trim(),isStudent:!!m.isStudent,studentClass:String(m.studentClass||'').trim(),phone:String(m.phone||'').trim(),address:String(m.address||'').trim()};}).filter(m=>m.name);
-  const values=[id,String(f.familyName).trim(),String(f.headName||'').trim(),String(f.familyUnit||'').trim(),String(f.house||'').trim(),String(f.familyPhotoUrl||'').trim(),JSON.stringify(members),f.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString()];
-  if(old)await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A'+old.row+':I'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
+  const members=(Array.isArray(f.members)?f.members:[]).map(m=>{let serial=String(m.serialNo||'').trim();if(!serial||!old?.members.some(x=>String(x.serialNo)===serial)){while(used.has(String(next)))next++;serial=String(next++);}if(used.has(serial)&&!old?.members.some(x=>String(x.serialNo)===serial))throw Error('Duplicate member serial number: '+serial);used.add(serial);return {serialNo:serial,name:String(m.name||'').trim(),nickname:String(m.nickname||'').trim(),work:String(m.work||'').trim(),dateOfBirth:String(m.dateOfBirth||'').trim(),isStudent:!!m.isStudent,studentClass:String(m.studentClass||'').trim(),phone:String(m.phone||'').trim(),address:String(m.address||old?.members.find(x=>String(x.serialNo)===serial)?.address||'').trim()};}).filter(m=>m.name);
+  const values=[id,String(f.familyName).trim(),String(f.headName||'').trim(),String(f.familyUnit||'').trim(),String(f.house||'').trim(),String(f.familyPhotoUrl||'').trim(),JSON.stringify(members),f.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString(),String(f.familyAddress||old?.familyAddress||'').trim()];
+  if(old)await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A'+old.row+':J'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
   else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
   let photoCleanupWarning='';
   const oldPhoto=String(old?.familyPhotoUrl||'').trim();
