@@ -39,7 +39,7 @@ async function rows(){
  return {row:i+2,id:String(v[0]||''),familyName:String(v[1]||''),headName:String(v[2]||''),familyUnit:String(v[3]||''),house:String(v[4]||''),familyPhotoUrl:String(v[5]||''),members:Array.isArray(members)?members:[],status:String(v[7]||'Active'),createdAt:String(v[8]||'')};});
 }
 function admin(t){if(!t||!sessions.has(t)||sessions.get(t)<Date.now())throw Error('Admin session expired. Please log in again.')}
-function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,dateOfBirth:m.dateOfBirth||'',studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
+function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,phone:m.phone||'',dateOfBirth:m.dateOfBirth||'',studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
 
 async function deleteDrivePhoto(photoUrl){
  const url=String(photoUrl||'');
