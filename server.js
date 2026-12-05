@@ -55,6 +55,18 @@ async function deleteDrivePhoto(photoUrl){
  return true;
 }
 async function api(fn,a){
+ if(fn==='getChurchPhotos'){
+  const folderId='1Nl8BWbSuVyoIrahA34RiykHvQyVdGEwl';
+  const {drive}=clients();
+  const files=[];
+  let pageToken;
+  do{
+   const result=await drive.files.list({q:"'"+folderId+"' in parents and trashed=false and mimeType contains 'image/'",pageSize:100,orderBy:'name',pageToken,fields:'nextPageToken,files(id,name,mimeType)'});
+   files.push(...(result.data.files||[]));
+   pageToken=result.data.nextPageToken;
+  }while(pageToken);
+  return {photos:files.map(file=>({id:file.id,name:file.name,url:'https://drive.google.com/thumbnail?id='+file.id+'&sz=w2000'}))};
+ }
  if(fn==='getPublicFamilies'){const q=String(a[0]||'').toLowerCase().trim();return (await rows()).filter(f=>f.status==='Active'&&(!q||[f.familyName,f.headName,f.familyUnit,f.house,...f.members.flatMap(m=>[m.name,m.nickname,m.work])].join(' ').toLowerCase().includes(q))).map(publicFamily);}
  if(fn==='loginAdmin'){if(!process.env.ADMIN_PASSWORD)throw Error('Set ADMIN_PASSWORD in Render Environment first.');if(String(a[0]||'')!==process.env.ADMIN_PASSWORD)return {ok:false,message:'Incorrect password.'};const t=crypto.randomBytes(40).toString('hex');sessions.set(t,Date.now()+6*60*60*1000);return {ok:true,token:t};}
  if(fn==='logoutAdmin'){sessions.delete(a[0]);return {ok:true};}
