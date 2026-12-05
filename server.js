@@ -8,6 +8,7 @@ app.use(express.json({limit:'12mb'}));
 app.use(express.static(path.join(__dirname,'public')));
 const PORT=process.env.PORT||10000;
 const TAB='Families';
+const UNITS_TAB='FamilyUnits';
 const HEADERS=['FamilyID','FamilyName','HeadName','FamilyUnit','House','FamilyPhotoURL','MembersJSON','Status','CreatedAt'];
 const sessions=new Map();
 function clients(){
@@ -25,6 +26,12 @@ async function ensureTab(sheets){
  if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:I1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
  return tab;
 }
+async function ensureUnitsTab(sheets){
+ const id=process.env.GOOGLE_SHEET_ID;const meta=await sheets.spreadsheets.get({spreadsheetId:id});let tab=meta.data.sheets.find(x=>x.properties.title===UNITS_TAB)?.properties;
+ if(!tab){const r=await sheets.spreadsheets.batchUpdate({spreadsheetId:id,requestBody:{requests:[{addSheet:{properties:{title:UNITS_TAB}}}]}});tab=r.data.replies[0].addSheet.properties;}
+ const v=await sheets.spreadsheets.values.get({spreadsheetId:id,range:UNITS_TAB+'!A1:A1'});if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:UNITS_TAB+'!A1',valueInputOption:'RAW',requestBody:{values:[['FamilyUnit']]}});return tab;
+}
+async function familyUnits(){const {sheets}=clients();await ensureUnitsTab(sheets);const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:UNITS_TAB+'!A2:A'});return (r.data.values||[]).map(x=>String(x[0]||'').trim()).filter(Boolean);}
 async function rows(){
  const {sheets}=clients();await ensureTab(sheets);
  const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I'});
@@ -37,7 +44,9 @@ async function api(fn,a){
  if(fn==='getPublicFamilies'){const q=String(a[0]||'').toLowerCase().trim();return (await rows()).filter(f=>f.status==='Active'&&(!q||[f.familyName,f.headName,f.familyUnit,f.house,...f.members.flatMap(m=>[m.name,m.nickname,m.work])].join(' ').toLowerCase().includes(q))).map(publicFamily);}
  if(fn==='loginAdmin'){if(!process.env.ADMIN_PASSWORD)throw Error('Set ADMIN_PASSWORD in Render Environment first.');if(String(a[0]||'')!==process.env.ADMIN_PASSWORD)return {ok:false,message:'Incorrect password.'};const t=crypto.randomBytes(40).toString('hex');sessions.set(t,Date.now()+6*60*60*1000);return {ok:true,token:t};}
  if(fn==='logoutAdmin'){sessions.delete(a[0]);return {ok:true};}
- if(fn==='getAdminData'){admin(a[0]);const all=await rows();return {families:all,stats:{families:all.length,people:all.reduce((n,f)=>n+f.members.length,0),active:all.filter(f=>f.status==='Active').length,inactive:all.filter(f=>f.status!=='Active').length}};}
+ if(fn==='getFamilyUnits'){admin(a[0]);return {units:await familyUnits()};}
+ if(fn==='addFamilyUnit'){admin(a[0]);const name=String(a[1]||'').trim();if(!name)throw Error('Enter a family unit name.');const existing=await familyUnits();if(existing.some(x=>x.toLowerCase()===name.toLowerCase()))throw Error('This family unit already exists.');const {sheets}=clients();await ensureUnitsTab(sheets);await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:UNITS_TAB+'!A:A',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[[name]]}});return {ok:true,units:await familyUnits()};}
+ if(fn==='getAdminData'){admin(a[0]);const all=await rows();return {families:all,units:await familyUnits(),stats:{families:all.length,people:all.reduce((n,f)=>n+f.members.length,0),active:all.filter(f=>f.status==='Active').length,inactive:all.filter(f=>f.status!=='Active').length}};}
  if(fn==='saveFamily'){
   admin(a[0]);const f=a[1]||{};if(!String(f.familyName||'').trim())throw Error('Family name is required.');
   const {sheets}=clients(),all=await rows();const id=String(f.id||'').trim()||crypto.randomUUID();const old=all.find(x=>x.id===id);
