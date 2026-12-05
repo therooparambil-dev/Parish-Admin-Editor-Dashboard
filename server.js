@@ -60,7 +60,27 @@ async function api(fn,a){
   else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
   return {ok:true,id,members};
  }
- if(fn==='deleteFamily'){admin(a[0]);const f=(await rows()).find(x=>x.id===String(a[1]));if(!f)throw Error('Family not found.');const {sheets}=clients(),tab=await ensureTab(sheets);await sheets.spreadsheets.batchUpdate({spreadsheetId:process.env.GOOGLE_SHEET_ID,requestBody:{requests:[{deleteDimension:{range:{sheetId:tab.sheetId,dimension:'ROWS',startIndex:f.row-1,endIndex:f.row}}}]}});return {ok:true};}
+ if(fn==='deleteFamily'){
+  admin(a[0]);
+  const f=(await rows()).find(x=>x.id===String(a[1]));
+  if(!f)throw Error('Family not found.');
+  const photoUrl=String(f.familyPhotoUrl||'');
+  const photoId=(photoUrl.match(/[?&]id=([^&]+)/)||photoUrl.match(/\\/d\\/([^/?]+)/)||[])[1];
+  if(photoId){
+   if(!process.env.GOOGLE_DRIVE_UPLOAD_URL||!process.env.GOOGLE_DRIVE_UPLOAD_SECRET)throw Error('Photo deletion is not configured in Render.');
+   const response=await fetch(process.env.GOOGLE_DRIVE_UPLOAD_URL,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action:'delete',secret:process.env.GOOGLE_DRIVE_UPLOAD_SECRET,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID,fileId:decodeURIComponent(photoId)})
+   });
+   const raw=await response.text();
+   let result;try{result=JSON.parse(raw);}catch{throw Error('Google photo deletion returned a non-JSON response: '+raw.slice(0,180));}
+   if(!response.ok||!result.success)throw Error(result.error||'Could not delete the family photo from Google Drive.');
+  }
+  const {sheets}=clients(),tab=await ensureTab(sheets);
+  await sheets.spreadsheets.batchUpdate({spreadsheetId:process.env.GOOGLE_SHEET_ID,requestBody:{requests:[{deleteDimension:{range:{sheetId:tab.sheetId,dimension:'ROWS',startIndex:f.row-1,endIndex:f.row}}}]}});
+  return {ok:true,photoDeleted:!!photoId};
+ }
  if(fn==='uploadFamilyPhoto'){admin(a[0]);const data=String(a[1]||''),match=data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);if(!match)throw Error('Invalid image data.');const buf=Buffer.from(match[2],'base64');if(buf.length>5*1024*1024)throw Error('Photo must be smaller than 5 MB.');if(!process.env.GOOGLE_DRIVE_UPLOAD_URL||!process.env.GOOGLE_DRIVE_UPLOAD_SECRET)throw Error('Set GOOGLE_DRIVE_UPLOAD_URL and GOOGLE_DRIVE_UPLOAD_SECRET in Render.');const response=await fetch(process.env.GOOGLE_DRIVE_UPLOAD_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:process.env.GOOGLE_DRIVE_UPLOAD_SECRET,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID,name:String(a[2]||'family-photo').replace(/[^a-zA-Z0-9._-]/g,'_'),mimeType:match[1],base64:match[2]})});const result=await response.json();if(!response.ok||!result.url)throw Error(result.error||'Google Drive photo upload failed.');return {url:result.url};}
  throw Error('Unknown API operation.');
 }
