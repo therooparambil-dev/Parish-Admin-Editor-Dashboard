@@ -65,7 +65,8 @@ async function api(fn,a){
   const f=(await rows()).find(x=>x.id===String(a[1]));
   if(!f)throw Error('Family not found.');
   const photoUrl=String(f.familyPhotoUrl||'');
-  const photoId=(photoUrl.match(/[?&]id=([^&]+)/)||photoUrl.match(/\\/d\\/([^/?]+)/)||[])[1];
+  const idMarker=photoUrl.indexOf('id=');
+  const photoId=idMarker>=0?photoUrl.slice(idMarker+3).split('&')[0]:'';
   if(photoId){
    if(!process.env.GOOGLE_DRIVE_UPLOAD_URL||!process.env.GOOGLE_DRIVE_UPLOAD_SECRET)throw Error('Photo deletion is not configured in Render.');
    const response=await fetch(process.env.GOOGLE_DRIVE_UPLOAD_URL,{
