@@ -66,7 +66,7 @@ async function loadChurchSlideshow(){
   if(!churchPhotos.length)churchPhotos=['https://drive.google.com/thumbnail?id=1VExeCP8baJ7KA6G34ul1P93OayLf627H&sz=w2000'];
   churchIndex=0;renderChurchSlide();
   if(churchTimer)clearInterval(churchTimer);
-  if(churchPhotos.length>1)churchTimer=setInterval(()=>changeChurchSlide(1),1000);
+  if(churchPhotos.length>1)churchTimer=setInterval(()=>changeChurchSlide(1),4000);
  }catch(e){console.warn('Church slideshow could not load:',e);churchPhotos=['https://drive.google.com/thumbnail?id=1VExeCP8baJ7KA6G34ul1P93OayLf627H&sz=w2000'];renderChurchSlide();}
 }
 function renderChurchSlide(){
@@ -76,7 +76,7 @@ function renderChurchSlide(){
  const dots=$('churchSlideDots');if(dots)dots.innerHTML=churchPhotos.map((_,i)=>'<button type="button" class="church-dot '+(i===churchIndex?'active':'')+'" aria-label="Show photo '+(i+1)+'" onclick="goChurchSlide('+i+')"></button>').join('');
 }
 function changeChurchSlide(direction){if(churchPhotos.length<2)return;churchIndex=(churchIndex+direction+churchPhotos.length)%churchPhotos.length;renderChurchSlide();}
-function goChurchSlide(index){if(index<0||index>=churchPhotos.length)return;churchIndex=index;renderChurchSlide();if(churchTimer){clearInterval(churchTimer);churchTimer=setInterval(()=>changeChurchSlide(1),1000);}}
+function goChurchSlide(index){if(index<0||index>=churchPhotos.length)return;churchIndex=index;renderChurchSlide();if(churchTimer){clearInterval(churchTimer);churchTimer=setInterval(()=>changeChurchSlide(1),4000);}}
 searchFamilies();
 loadChurchSlideshow();
 </script></body></html>
