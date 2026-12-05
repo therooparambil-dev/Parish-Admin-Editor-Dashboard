@@ -23,7 +23,7 @@ async function ensureTab(sheets){
  let tab=meta.data.sheets.find(x=>x.properties.title===TAB)?.properties;
  if(!tab){const r=await sheets.spreadsheets.batchUpdate({spreadsheetId:id,requestBody:{requests:[{addSheet:{properties:{title:TAB}}}]}});tab=r.data.replies[0].addSheet.properties;}
  const v=await sheets.spreadsheets.values.get({spreadsheetId:id,range:TAB+'!A1:J1'});
- if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:J1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
+ if(!v.data.values||!v.data.values.length||String(v.data.values[0][9]||'')!=='FamilyAddress')await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:J1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
  return tab;
 }
 async function ensureUnitsTab(sheets){
