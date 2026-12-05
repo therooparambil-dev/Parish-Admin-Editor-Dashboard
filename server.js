@@ -1,117 +1,58 @@
-const express = require('express');
-const { google } = require('googleapis');
-const crypto = require('crypto');
-const multer = require('multer');
-const path = require('path');
-
-const app = express();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-app.use(express.json({ limit: '8mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
-
-const PORT = process.env.PORT || 10000;
-const HEADERS = ['ID','Name','Family','House','Phone','Address','PhotoURL','Status','CreatedAt','Unit','Class'];
-const sessions = new Map();
-
-function googleClients() {
-  if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON || !process.env.GOOGLE_SHEET_ID || !process.env.GOOGLE_DRIVE_FOLDER_ID) {
-    throw new Error('Google connection is not configured. Add the Google service account JSON, Sheet ID and Drive folder ID in Render Environment.');
-  }
-  let credentials;
-  try { credentials = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON); }
-  catch { throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON.'); }
-  const auth = new google.auth.GoogleAuth({
-    credentials,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets','https://www.googleapis.com/auth/drive']
-  });
-  return { sheets: google.sheets({version:'v4',auth}), drive: google.drive({version:'v3',auth}) };
+const express=require('express');
+const {google}=require('googleapis');
+const crypto=require('crypto');
+const path=require('path');
+const multer=require('multer');
+const app=express();
+app.use(express.json({limit:'12mb'}));
+app.use(express.static(path.join(__dirname,'public')));
+const PORT=process.env.PORT||10000;
+const TAB='Families';
+const HEADERS=['FamilyID','FamilyName','HeadName','FamilyUnit','House','FamilyPhotoURL','MembersJSON','Status','CreatedAt'];
+const sessions=new Map();
+function clients(){
+ if(!process.env.GOOGLE_SERVICE_ACCOUNT_JSON||!process.env.GOOGLE_SHEET_ID||!process.env.GOOGLE_DRIVE_FOLDER_ID)throw Error('Google connection is not configured. Check Render Environment variables.');
+ let credentials;try{credentials=JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON)}catch{throw Error('GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON.')}
+ const auth=new google.auth.GoogleAuth({credentials,scopes:['https://www.googleapis.com/auth/spreadsheets','https://www.googleapis.com/auth/drive']});
+ return {sheets:google.sheets({version:'v4',auth}),drive:google.drive({version:'v3',auth})};
 }
-async function getRows() {
-  const {sheets} = googleClients();
-  const spreadsheetId = process.env.GOOGLE_SHEET_ID;
-  const response = await sheets.spreadsheets.values.get({spreadsheetId,range:'Members!A:K'});
-  const values = response.data.values || [];
-  if (!values.length) {
-    await sheets.spreadsheets.values.update({
-      spreadsheetId, range:'Members!A1:K1', valueInputOption:'RAW',
-      requestBody:{values:[HEADERS]}
-    });
-    return [];
-  }
-  return values.slice(1).map((r,i)=>({
-    row:i+2,id:String(r[0]||''),name:String(r[1]||''),family:String(r[2]||''),
-    house:String(r[3]||''),phone:String(r[4]||''),address:String(r[5]||''),
-    photoUrl:String(r[6]||''),status:String(r[7]||'Active'),createdAt:String(r[8]||''),unit:String(r[9]||''),studentClass:String(r[10]||'')
-  }));
+async function ensureTab(sheets){
+ const id=process.env.GOOGLE_SHEET_ID;
+ const meta=await sheets.spreadsheets.get({spreadsheetId:id});
+ let tab=meta.data.sheets.find(x=>x.properties.title===TAB);
+ if(!tab){const r=await sheets.spreadsheets.batchUpdate({spreadsheetId:id,requestBody:{requests:[{addSheet:{properties:{title:TAB}}}]}});tab=r.data.replies[0].addSheet.properties;}
+ const v=await sheets.spreadsheets.values.get({spreadsheetId:id,range:TAB+'!A1:I1'});
+ if(!v.data.values||!v.data.values.length)await sheets.spreadsheets.values.update({spreadsheetId:id,range:TAB+'!A1:I1',valueInputOption:'RAW',requestBody:{values:[HEADERS]}});
+ return tab;
 }
-function requireAdmin(token) {
-  if (!token || !sessions.has(token)) throw new Error('Admin session expired. Please log in again.');
+async function rows(){
+ const {sheets}=clients();await ensureTab(sheets);
+ const r=await sheets.spreadsheets.values.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I'});
+ return (r.data.values||[]).slice(1).map((v,i)=>{let members=[];try{members=JSON.parse(v[6]||'[]')}catch{}
+ return {row:i+2,id:String(v[0]||''),familyName:String(v[1]||''),headName:String(v[2]||''),familyUnit:String(v[3]||''),house:String(v[4]||''),familyPhotoUrl:String(v[5]||''),members:Array.isArray(members)?members:[],status:String(v[7]||'Active'),createdAt:String(v[8]||'')};});
 }
-async function api(fn,args) {
-  if (fn === 'getPublicMembers') {
-    const q = String(args[0]||'').trim().toLowerCase();
-    return (await getRows()).filter(x=>x.status.toLowerCase()==='active' &&
-      (!q || [x.name,x.family,x.house].some(v=>v.toLowerCase().includes(q))))
-      .map(x=>({id:x.id,name:x.name,family:x.family,house:x.house,photoUrl:x.photoUrl,unit:x.unit,studentClass:x.studentClass}));
-  }
-  if (fn === 'loginAdmin') {
-    if (!process.env.ADMIN_PASSWORD) throw new Error('Set ADMIN_PASSWORD in Render Environment first.');
-    if (String(args[0]||'') !== process.env.ADMIN_PASSWORD) return {ok:false,message:'Incorrect password.'};
-    const token = crypto.randomBytes(40).toString('hex');
-    sessions.set(token,Date.now()+6*60*60*1000);
-    return {ok:true,token};
-  }
-  if (fn === 'logoutAdmin') { sessions.delete(args[0]); return {ok:true}; }
-  if (fn === 'getAdminData') {
-    requireAdmin(args[0]);
-    const all = await getRows();
-    return {members:all,stats:{total:all.length,active:all.filter(x=>x.status==='Active').length,
-      families:[...new Set(all.map(x=>x.family).filter(Boolean))].length,inactive:all.filter(x=>x.status!=='Active').length}};
-  }
-  if (fn === 'saveMember') {
-    requireAdmin(args[0]);
-    const m=args[1]||{};
-    if (!String(m.name||'').trim()) throw new Error('Member name is required.');
-    const {sheets}=googleClients(), all=await getRows();
-    const id=String(m.id||'').trim()||crypto.randomUUID();
-    const old=all.find(x=>x.id===id);
-    const values=[id,String(m.name||'').trim(),String(m.family||'').trim(),String(m.house||'').trim(),
-      String(m.phone||'').trim(),String(m.address||'').trim(),String(m.photoUrl||'').trim(),
-      m.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString(),String(m.unit||'').trim(),String(m.studentClass||'').trim()];
-    if(old) await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,
-      range:'Members!A'+old.row+':K'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
-    else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,
-      range:'Members!A:K',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
-    return {ok:true,id};
-  }
-  if (fn === 'deleteMember') {
-    requireAdmin(args[0]);
-    const all=await getRows(), found=all.find(x=>x.id===String(args[1]));
-    if(!found) throw new Error('Member not found.');
-    const {sheets}=googleClients();
-    await sheets.spreadsheets.batchUpdate({spreadsheetId:process.env.GOOGLE_SHEET_ID,
-      requestBody:{requests:[{deleteDimension:{range:{sheetId:Number(process.env.GOOGLE_SHEET_TAB_ID||0),
-        dimension:'ROWS',startIndex:found.row-1,endIndex:found.row}}}]}});
-    return {ok:true};
-  }
-  if (fn === 'uploadMemberPhoto') {
-    requireAdmin(args[0]);
-    const dataUrl=String(args[1]||''), match=dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-    if(!match) throw new Error('Invalid image data.');
-    const buffer=Buffer.from(match[2],'base64');
-    if(buffer.length>5*1024*1024) throw new Error('Please choose an image smaller than 5 MB.');
-    const {drive}=googleClients();
-    const safeName=String(args[2]||'member-photo').replace(/[^a-zA-Z0-9._-]/g,'_');
-    const created=await drive.files.create({requestBody:{name:safeName,mimeType:match[1],parents:[process.env.GOOGLE_DRIVE_FOLDER_ID]},
-      media:{mimeType:match[1],body:require('stream').Readable.from(buffer)},fields:'id'});
-    await drive.permissions.create({fileId:created.data.id,requestBody:{role:'reader',type:'anyone'}});
-    return {url:'https://drive.google.com/thumbnail?id='+created.data.id+'&sz=w500',fileId:created.data.id};
-  }
-  throw new Error('Unknown API operation.');
+function admin(t){if(!t||!sessions.has(t)||sessions.get(t)<Date.now())throw Error('Admin session expired. Please log in again.')}
+function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
+async function api(fn,a){
+ if(fn==='getPublicFamilies'){const q=String(a[0]||'').toLowerCase().trim();return (await rows()).filter(f=>f.status==='Active'&&(!q||[f.familyName,f.headName,f.familyUnit,f.house,...f.members.flatMap(m=>[m.name,m.nickname,m.work])].join(' ').toLowerCase().includes(q))).map(publicFamily);}
+ if(fn==='loginAdmin'){if(!process.env.ADMIN_PASSWORD)throw Error('Set ADMIN_PASSWORD in Render Environment first.');if(String(a[0]||'')!==process.env.ADMIN_PASSWORD)return {ok:false,message:'Incorrect password.'};const t=crypto.randomBytes(40).toString('hex');sessions.set(t,Date.now()+6*60*60*1000);return {ok:true,token:t};}
+ if(fn==='logoutAdmin'){sessions.delete(a[0]);return {ok:true};}
+ if(fn==='getAdminData'){admin(a[0]);const all=await rows();return {families:all,stats:{families:all.length,people:all.reduce((n,f)=>n+f.members.length,0),active:all.filter(f=>f.status==='Active').length,inactive:all.filter(f=>f.status!=='Active').length}};}
+ if(fn==='saveFamily'){
+  admin(a[0]);const f=a[1]||{};if(!String(f.familyName||'').trim())throw Error('Family name is required.');
+  const {sheets}=clients(),all=await rows();const id=String(f.id||'').trim()||crypto.randomUUID();const old=all.find(x=>x.id===id);
+  const used=new Set(all.flatMap(x=>x.members.map(m=>String(m.serialNo||''))));
+  let next=all.flatMap(x=>x.members.map(m=>Number(m.serialNo)||0)).reduce((n,v)=>Math.max(n,v),10000)+1;
+  const members=(Array.isArray(f.members)?f.members:[]).map(m=>{let serial=String(m.serialNo||'').trim();if(!serial||!old?.members.some(x=>String(x.serialNo)===serial)){while(used.has(String(next)))next++;serial=String(next++);}if(used.has(serial)&&!old?.members.some(x=>String(x.serialNo)===serial))throw Error('Duplicate member serial number: '+serial);used.add(serial);return {serialNo:serial,name:String(m.name||'').trim(),nickname:String(m.nickname||'').trim(),work:String(m.work||'').trim(),isStudent:!!m.isStudent,studentClass:String(m.studentClass||'').trim(),phone:String(m.phone||'').trim(),address:String(m.address||'').trim()};}).filter(m=>m.name);
+  const values=[id,String(f.familyName).trim(),String(f.headName||'').trim(),String(f.familyUnit||'').trim(),String(f.house||'').trim(),String(f.familyPhotoUrl||'').trim(),JSON.stringify(members),f.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString()];
+  if(old)await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A'+old.row+':I'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
+  else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
+  return {ok:true,id,members};
+ }
+ if(fn==='deleteFamily'){admin(a[0]);const f=(await rows()).find(x=>x.id===String(a[1]));if(!f)throw Error('Family not found.');const {sheets}=clients(),tab=await ensureTab(sheets);await sheets.spreadsheets.batchUpdate({spreadsheetId:process.env.GOOGLE_SHEET_ID,requestBody:{requests:[{deleteDimension:{range:{sheetId:tab.sheetId,dimension:'ROWS',startIndex:f.row-1,endIndex:f.row}}}]}});return {ok:true};}
+ if(fn==='uploadFamilyPhoto'){admin(a[0]);const data=String(a[1]||''),match=data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);if(!match)throw Error('Invalid image data.');const buf=Buffer.from(match[2],'base64');if(buf.length>5*1024*1024)throw Error('Photo must be smaller than 5 MB.');const {drive}=clients();const file=await drive.files.create({requestBody:{name:String(a[2]||'family-photo').replace(/[^a-zA-Z0-9._-]/g,'_'),mimeType:match[1],parents:[process.env.GOOGLE_DRIVE_FOLDER_ID]},media:{mimeType:match[1],body:require('stream').Readable.from(buf)},fields:'id'});await drive.permissions.create({fileId:file.data.id,requestBody:{role:'reader',type:'anyone'}});return {url:'https://drive.google.com/thumbnail?id='+file.data.id+'&sz=w700'};}
+ throw Error('Unknown API operation.');
 }
-app.post('/api/:fn', async (req,res)=>{
-  try { res.json(await api(req.params.fn,req.body.args||[])); }
-  catch(e) { console.error(e); res.status(400).json({error:e.message||'Server error'}); }
-});
-app.get('/health',(_req,res)=>res.json({ok:true,service:'St. Jude’s Parish Directory'}));
+app.post('/api/:fn',async(req,res)=>{try{res.json(await api(req.params.fn,req.body.args||[]));}catch(e){console.error(e);res.status(400).json({error:e.message||'Server error'});}});
+app.get('/health',(_,res)=>res.json({ok:true,service:'St. Jude Parish Directory'}));
 app.listen(PORT,()=>console.log('Parish directory listening on '+PORT));
