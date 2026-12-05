@@ -40,6 +40,20 @@ async function rows(){
 }
 function admin(t){if(!t||!sessions.has(t)||sessions.get(t)<Date.now())throw Error('Admin session expired. Please log in again.')}
 function publicFamily(f){return {id:f.id,familyName:f.familyName,headName:f.headName,familyUnit:f.familyUnit,house:f.house,familyPhotoUrl:f.familyPhotoUrl,members:f.members.map(m=>({serialNo:m.serialNo,name:m.name,nickname:m.nickname,work:m.work,dateOfBirth:m.dateOfBirth||'',studentClass:m.studentClass,isStudent:!!m.isStudent})).filter(m=>m.name),status:f.status};}
+
+async function deleteDrivePhoto(photoUrl){
+ const url=String(photoUrl||'');
+ const marker=url.indexOf('id=');
+ if(marker<0)throw Error('Could not find the old photo ID.');
+ const fileId=decodeURIComponent(url.slice(marker+3).split('&')[0]);
+ if(!fileId)throw Error('Old photo ID is empty.');
+ if(!process.env.GOOGLE_DRIVE_UPLOAD_URL||!process.env.GOOGLE_DRIVE_UPLOAD_SECRET)throw Error('Photo deletion is not configured in Render.');
+ const response=await fetch(process.env.GOOGLE_DRIVE_UPLOAD_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',secret:process.env.GOOGLE_DRIVE_UPLOAD_SECRET,folderId:process.env.GOOGLE_DRIVE_FOLDER_ID,fileId})});
+ const raw=await response.text();
+ let result;try{result=JSON.parse(raw)}catch{throw Error('Google photo deletion returned a non-JSON response.');}
+ if(!response.ok||!result.success)throw Error(result.error||'Could not delete old photo from Google Drive.');
+ return true;
+}
 async function api(fn,a){
  if(fn==='getPublicFamilies'){const q=String(a[0]||'').toLowerCase().trim();return (await rows()).filter(f=>f.status==='Active'&&(!q||[f.familyName,f.headName,f.familyUnit,f.house,...f.members.flatMap(m=>[m.name,m.nickname,m.work])].join(' ').toLowerCase().includes(q))).map(publicFamily);}
  if(fn==='loginAdmin'){if(!process.env.ADMIN_PASSWORD)throw Error('Set ADMIN_PASSWORD in Render Environment first.');if(String(a[0]||'')!==process.env.ADMIN_PASSWORD)return {ok:false,message:'Incorrect password.'};const t=crypto.randomBytes(40).toString('hex');sessions.set(t,Date.now()+6*60*60*1000);return {ok:true,token:t};}
@@ -58,7 +72,14 @@ async function api(fn,a){
   const values=[id,String(f.familyName).trim(),String(f.headName||'').trim(),String(f.familyUnit||'').trim(),String(f.house||'').trim(),String(f.familyPhotoUrl||'').trim(),JSON.stringify(members),f.status==='Inactive'?'Inactive':'Active',old?old.createdAt:new Date().toISOString()];
   if(old)await sheets.spreadsheets.values.update({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A'+old.row+':I'+old.row,valueInputOption:'RAW',requestBody:{values:[values]}});
   else await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:TAB+'!A:I',valueInputOption:'RAW',insertDataOption:'INSERT_ROWS',requestBody:{values:[values]}});
-  return {ok:true,id,members};
+  let photoCleanupWarning='';
+  const oldPhoto=String(old?.familyPhotoUrl||'').trim();
+  const newPhoto=String(f.familyPhotoUrl||'').trim();
+  if(oldPhoto&&oldPhoto!==newPhoto){
+   try{await deleteDrivePhoto(oldPhoto);}
+   catch(err){photoCleanupWarning='Family saved, but the old photo could not be deleted: '+err.message;console.error(photoCleanupWarning);}
+  }
+  return {ok:true,id,members,photoCleanupWarning};
  }
  if(fn==='deleteFamily'){
   admin(a[0]);
